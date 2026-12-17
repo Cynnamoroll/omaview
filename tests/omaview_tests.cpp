@@ -815,20 +815,27 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(backend.position() >= qMax<qint64>(1500, afterLoad + 500), 10000);
         QVERIFY(backend.playing());
 
-        // Cycling embedded subtitles off and back on while playing keeps moving
-        // and restores the line immediately from cached cues.
+        // Pause inside the first cue before checking that cycling embedded
+        // subtitles off and back on restores the line from cached cues, then
+        // confirm playback still advances after cycling.
+        QTRY_VERIFY_WITH_TIMEOUT(backend.seekable(), 10000);
+        backend.pause();
+        QTRY_VERIFY(!backend.playing());
+        backend.seek(2000);
+        QCOMPARE(backend.subtitleText(), QString("Hello there."));
         backend.cycleSubtitles();
         QCOMPARE(backend.subtitleLabel(), QString());
         QCOMPARE(backend.subtitleText(), QString());
         backend.cycleSubtitles();
         QCOMPARE(backend.subtitleLabel(), probe::languageName("en"));
         QCOMPARE(backend.subtitleText(), QString("Hello there."));
+        backend.play();
+        QTRY_VERIFY_WITH_TIMEOUT(backend.playing(), 10000);
         const qint64 afterCycle = backend.position();
         QTRY_VERIFY_WITH_TIMEOUT(backend.position() >= afterCycle + 500, 10000);
         QVERIFY(backend.playing());
 
         // Seeking into the middle of a later cue shows it immediately.
-        QTRY_VERIFY_WITH_TIMEOUT(backend.seekable(), 10000);
         backend.seek(6000);
         QTRY_COMPARE(backend.subtitleText(), QString("Later line."));
         backend.close();

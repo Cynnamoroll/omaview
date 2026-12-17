@@ -21,6 +21,7 @@
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QVideoSink>
 #include <QtTest>
 
 #include "backend.h"
@@ -968,10 +969,12 @@ private slots:
         options.previews = false;
 
         {
+            QVideoSink output;
             Backend backend(options);
+            backend.setVideoSink(&output);
             backend.open({state.filePath("red-bgr0.mkv")});
-            QTRY_VERIFY_WITH_TIMEOUT(backend.currentFrame().isValid(), 10000);
-            QVideoFrame frame = backend.currentFrame();
+            QTRY_VERIFY_WITH_TIMEOUT(output.videoFrame().isValid(), 10000);
+            QVideoFrame frame = output.videoFrame();
             const QVideoFrameFormat::PixelFormat format = frame.pixelFormat();
             QVERIFY2(format == QVideoFrameFormat::Format_BGRX8888 || format == QVideoFrameFormat::Format_RGBX8888,
                      qPrintable(QVideoFrameFormat::pixelFormatToString(format)));
@@ -989,10 +992,12 @@ private slots:
         }
 
         {
+            QVideoSink output;
             Backend backend(options);
+            backend.setVideoSink(&output);
             backend.open({state.filePath("alpha-bgra.mkv")});
-            QTRY_VERIFY_WITH_TIMEOUT(backend.currentFrame().isValid(), 10000);
-            QVideoFrame frame = backend.currentFrame();
+            QTRY_VERIFY_WITH_TIMEOUT(output.videoFrame().isValid(), 10000);
+            QVideoFrame frame = output.videoFrame();
             const QVideoFrameFormat::PixelFormat format = frame.pixelFormat();
             QVERIFY2(format == QVideoFrameFormat::Format_BGRA8888 || format == QVideoFrameFormat::Format_RGBA8888,
                      qPrintable(QVideoFrameFormat::pixelFormatToString(format)));

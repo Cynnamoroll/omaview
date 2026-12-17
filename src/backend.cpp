@@ -19,7 +19,6 @@
 #include <QVideoSink>
 #include <QtAudio>
 #include <QtConcurrent>
-#include <QtEndian>
 #include <cmath>
 #include <cstring>
 
@@ -508,18 +507,12 @@ QVideoFrame Backend::opaqueVideoFrame(const QVideoFrame &frame) {
     if (mappedDstBytes > 0 && qsizetype(mappedDstBytes) < neededDstBytes)
         return frame;
 
-    const quint32 opaqueMask = padOffset == 0
-        ? qToBigEndian<quint32>(0xFF000000u)
-        : qToBigEndian<quint32>(0x000000FFu);
     for (int y = 0; y < height; ++y) {
         const uchar *srcRow = src + qsizetype(y) * srcStride;
         uchar *dstRow = dst + qsizetype(y) * dstStride;
-        for (int x = 0; x < width; ++x) {
-            quint32 pixel = 0;
-            std::memcpy(&pixel, srcRow + qsizetype(x) * 4, sizeof(pixel));
-            pixel |= opaqueMask;
-            std::memcpy(dstRow + qsizetype(x) * 4, &pixel, sizeof(pixel));
-        }
+        std::memcpy(dstRow, srcRow, rowBytes);
+        for (qsizetype offset = padOffset; offset < rowBytes; offset += 4)
+            dstRow[offset] = 0xFF;
     }
 
     unmapOpaque.active = false;
@@ -528,7 +521,6 @@ QVideoFrame Backend::opaqueVideoFrame(const QVideoFrame &frame) {
     opaque.setEndTime(source.endTime());
     opaque.setRotation(source.rotation());
     opaque.setMirrored(source.mirrored());
-    opaque.setStreamFrameRate(source.streamFrameRate());
     opaque.setSubtitleText(source.subtitleText());
     return opaque;
 }

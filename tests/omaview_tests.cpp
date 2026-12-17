@@ -795,7 +795,7 @@ private slots:
                         "sine=duration=8", "-i", "en.srt", "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v",
                         "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac",
                         "2", "-c:s", "srt", "-metadata:s:a:0", "language=jpn", "-metadata:s:s:0", "language=eng",
-                        "jpn.mkv"}));
+                        "-disposition:s:0", "default+forced", "jpn.mkv"}));
         Backend::Options options;
         options.positionsPath = state.filePath("positions.json");
         options.audio = false;

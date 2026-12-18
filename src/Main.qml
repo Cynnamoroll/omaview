@@ -453,12 +453,10 @@ ApplicationWindow {
             property bool still: false
             cursorShape: !backend.hasMedia ? Qt.PointingHandCursor
                          : still && !win.overlayShown ? Qt.BlankCursor : Qt.ArrowCursor
-            function moved() {
+            onPositionChanged: {
                 still = false
                 stillTimer.restart()
             }
-            onEntered: moved()
-            onPositionChanged: moved()
         }
         Timer { id: stillTimer; interval: 1000; onTriggered: pointer.still = true }
 

@@ -311,6 +311,7 @@ private:
     void applyVolume();
     void applyOutputVolume();
     void commitPendingSeek();
+    bool resumePendingSeekAfterEnd();
     void onSeekFadeTick();
     void cancelSeekFade();
     // Opens what open() found, a folder's files already listed.
@@ -389,6 +390,7 @@ private:
     qint64 m_lastCommittedSeek = -1;
     bool m_seekHoldSettled = false;
     bool m_issuingSeek = false;
+    bool m_resumedSeekFromEnd = false;
     bool m_looping = false;
     bool m_holdPlayback = false;
     bool m_heldBehindGrid = false;

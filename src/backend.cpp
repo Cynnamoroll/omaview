@@ -382,8 +382,15 @@ void Backend::ensurePlayer() {
     });
 
     connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this] {
-        if (!playing() && m_seekFade != SeekFade::Idle)
-            cancelSeekFade();
+        if (!playing()) {
+            if (m_seekFade != SeekFade::Idle && resumePendingSeekAfterEnd()) {
+                m_resumedSeekFromEnd = true;
+            } else {
+                m_resumedSeekFromEnd = false;
+                if (m_seekFade != SeekFade::Idle)
+                    cancelSeekFade();
+            }
+        }
         if (playing() && m_heldBehindGrid) {
             m_heldBehindGrid = false;
             m_previewsWanted = m_options.previews && m_loaded;
@@ -549,6 +556,7 @@ void Backend::openDialog() {
 // is.
 void Backend::resetFile() {
     cancelSeekFade();
+    m_resumedSeekFromEnd = false;
     m_previews.cancel();
     m_previewTimer.stop();
     m_previewsWanted = false;
@@ -794,6 +802,8 @@ QString Backend::error() const {
 
 void Backend::onStatus() {
     const auto status = m_player->mediaStatus();
+    if (status != QMediaPlayer::EndOfMedia && !m_issuingSeek)
+        m_resumedSeekFromEnd = false;
     if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) {
         if (!m_loaded) {
             m_loaded = true;
@@ -826,6 +836,10 @@ void Backend::onStatus() {
                 m_previewTimer.start();
         }
     } else if (status == QMediaPlayer::EndOfMedia) {
+        if (resumePendingSeekAfterEnd())
+            return;
+        if (std::exchange(m_resumedSeekFromEnd, false) || m_issuingSeek)
+            return;
         cancelSeekFade();
         m_ended = true;
         m_position = m_duration;
@@ -1396,6 +1410,25 @@ void Backend::commitPendingSeek() {
     m_issuingSeek = true;
     m_player->setPosition(target);
     m_issuingSeek = false;
+}
+
+bool Backend::resumePendingSeekAfterEnd() {
+    if (!m_player || m_stopped || m_pendingSeek < 0 || !m_seekable
+        || (m_duration > 0 && m_pendingSeek >= m_duration))
+        return false;
+    const qint64 pending = std::exchange(m_pendingSeek, -1);
+    cancelSeekFade();
+    if (m_ended) {
+        m_ended = false;
+        emit statusChanged();
+    }
+    m_position = pending;
+    emit positionChanged();
+    m_issuingSeek = true;
+    m_player->setPosition(pending);
+    m_issuingSeek = false;
+    m_player->play();
+    return true;
 }
 
 void Backend::onSeekFadeTick() {

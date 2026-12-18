@@ -1023,11 +1023,47 @@ private slots:
         disconnect(conn);
         QCOMPARE(backend.seekGain(), 1.0);
         QVERIFY(qAbs(backend.audioOutput()->volume() - expected) < 1e-4f);
-        if (reSought) {
-            QVERIFY(!jumpedUp);
-            QVERIFY(sawSecondZero);
-            QTRY_VERIFY_WITH_TIMEOUT(backend.player()->position() <= 3500, 2000);
-        }
+        QVERIFY(reSought);
+        QVERIFY(!jumpedUp);
+        QVERIFY(sawSecondZero);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.player()->position() <= 3500, 2000);
+        backend.close();
+    }
+
+    void backwardSeekDuringFadeOutNearEndOfMedia() {
+        QTemporaryDir state;
+        Backend::Options options;
+        options.positionsPath = state.filePath("positions.json");
+        options.audio = true;
+        options.previews = false;
+        Backend backend(options);
+        backend.setVolume(0.8);
+        backend.open({m_silentClip});
+        QTRY_VERIFY_WITH_TIMEOUT(backend.playing() && backend.seekable() && backend.duration() > 0, 10000);
+        const float expected = linearVolume(0.8);
+
+        // Position near the end while paused so playback starts just shy of EOF
+        // and hits EndOfMedia during the 54 ms fade-out/pre-zero window.
+        const qint64 duration = backend.duration();
+        const qint64 nearEnd = std::max<qint64>(0, duration - 25);
+        backend.pause();
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.playing(), 2000);
+        backend.seek(nearEnd);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.player()->position() >= nearEnd - 200, 2000);
+        QTest::qWait(50);
+
+        backend.play();
+        QTRY_VERIFY_WITH_TIMEOUT(backend.playing(), 2000);
+        backend.seek(1000);
+        QVERIFY(backend.seekFadeActive());
+
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.seekFadeActive(), 2000);
+        QTest::qWait(150);
+        QVERIFY(!backend.ended());
+        QVERIFY(backend.playing());
+        QCOMPARE(backend.seekGain(), 1.0);
+        QVERIFY(qAbs(backend.audioOutput()->volume() - expected) < 1e-4f);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.player()->position() < duration - 2000, 2000);
         backend.close();
     }
 

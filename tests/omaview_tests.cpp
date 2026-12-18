@@ -918,6 +918,17 @@ private slots:
         QCOMPARE(backend.seekGain(), 1.0);
         QCOMPARE(backend.position(), qint64(2000));
         QVERIFY(volumeSpy.isEmpty());
+
+        // A video without an audio track seeks immediately even with audio enabled.
+        const QString videoOnly = state.filePath("video-only.mkv");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-i", m_silentClip, "-an", "-c:v", "copy", videoOnly}), 0);
+        backend.setVolume(0.8);
+        backend.open({videoOnly});
+        QTRY_VERIFY_WITH_TIMEOUT(backend.playing() && backend.seekable(), 10000);
+        QVERIFY(!backend.player()->hasAudio());
+        backend.seek(4000);
+        QVERIFY(!backend.seekFadeActive());
+        QCOMPARE(backend.player()->position(), qint64(4000));
         backend.close();
     }
 
@@ -1049,9 +1060,11 @@ private slots:
         backend.pause();
         QTRY_VERIFY_WITH_TIMEOUT(!backend.playing(), 2000);
         backend.seek(nearEnd);
-        QTRY_VERIFY_WITH_TIMEOUT(backend.player()->position() >= nearEnd - 200, 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(backend.player()->position(), nearEnd, 2000);
         QTest::qWait(50);
 
+        QSignalSpy statusChanges(backend.player(), &QMediaPlayer::mediaStatusChanged);
+        QSignalSpy playbackChanges(backend.player(), &QMediaPlayer::playbackStateChanged);
         backend.play();
         QTRY_VERIFY_WITH_TIMEOUT(backend.playing(), 2000);
         backend.seek(1000);
@@ -1059,6 +1072,12 @@ private slots:
 
         QTRY_VERIFY_WITH_TIMEOUT(!backend.seekFadeActive(), 2000);
         QTest::qWait(150);
+        const bool reachedEnd = std::any_of(statusChanges.cbegin(), statusChanges.cend(), [](const QList<QVariant> &change) {
+            return change.first().value<QMediaPlayer::MediaStatus>() == QMediaPlayer::EndOfMedia;
+        }) || std::any_of(playbackChanges.cbegin(), playbackChanges.cend(), [](const QList<QVariant> &change) {
+            return change.first().value<QMediaPlayer::PlaybackState>() == QMediaPlayer::StoppedState;
+        });
+        QVERIFY(reachedEnd);
         QVERIFY(!backend.ended());
         QVERIFY(backend.playing());
         QCOMPARE(backend.seekGain(), 1.0);
@@ -1200,6 +1219,28 @@ private slots:
         QVERIFY(backend.position() < 3000);
         QCOMPARE(backend.seekGain(), 1.0);
         backend.close();
+    }
+
+    void closeDuringPendingSeekDoesNotRestartPlayback() {
+        QTemporaryDir state;
+        Backend::Options options;
+        options.positionsPath = state.filePath("positions.json");
+        options.audio = true;
+        options.previews = false;
+        Backend backend(options);
+        backend.setVolume(0.8);
+        backend.open({m_silentClip});
+        QTRY_VERIFY_WITH_TIMEOUT(backend.playing() && backend.seekable(), 10000);
+
+        QSignalSpy playbackChanges(backend.player(), &QMediaPlayer::playbackStateChanged);
+        backend.seek(6000);
+        QVERIFY(backend.seekFadeActive());
+        backend.close();
+
+        QCOMPARE(backend.player()->playbackState(), QMediaPlayer::StoppedState);
+        for (const auto &change : playbackChanges)
+            QVERIFY(change.first().value<QMediaPlayer::PlaybackState>() != QMediaPlayer::PlayingState);
+        QVERIFY(!backend.seekFadeActive());
     }
 
     void mprisAnswersOnItsOwnName() {

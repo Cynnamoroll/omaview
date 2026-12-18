@@ -1359,7 +1359,7 @@ void Backend::setPosition(qint64 ms) {
         m_ended = false;
         emit statusChanged();
     }
-    const bool shouldFade = playing() && m_audio && !m_muted && m_volume > 0.0;
+    const bool shouldFade = playing() && m_audio && m_player->hasAudio() && !m_muted && m_volume > 0.0;
     if (!shouldFade) {
         cancelSeekFade();
         m_player->setPosition(ms);
@@ -1468,13 +1468,7 @@ void Backend::onSeekFadeTick() {
         return;
     case SeekFade::FadeIn:
         if (elapsed >= seekFadeInMs) {
-            m_seekGain = 1.0;
-            m_seekFade = SeekFade::Idle;
-            m_seekHoldSettled = false;
-            m_seekOriginPos = -1;
-            m_lastCommittedSeek = -1;
-            m_seekFadeTimer.stop();
-            applyOutputVolume();
+            cancelSeekFade();
             return;
         }
         m_seekGain = std::clamp(double(elapsed) / double(seekFadeInMs), 0.0, 1.0);
@@ -1876,9 +1870,9 @@ void Backend::close() {
     m_previewTimer.stop();
     if (m_cancel)
         *m_cancel = true;
+    cancelSeekFade();
     if (m_player)
         m_player->stop();
-    cancelSeekFade();
     flush();
 }
 

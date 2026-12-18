@@ -904,13 +904,32 @@ ApplicationWindow {
                         spacing: 16
                         Label {
                             Layout.preferredWidth: 110
+                            Layout.alignment: Qt.AlignTop
                             text: modelData.label
                             color: theme.colors.muted
                         }
-                        Label {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: modelData.value
-                            wrapMode: Text.Wrap
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: modelData.value
+                                wrapMode: Text.Wrap
+                            }
+                            Label {
+                                objectName: Boolean(modelData.url) ? "mapLink" : ""
+                                visible: Boolean(modelData.url)
+                                text: qsTr("Open in OpenStreetMap")
+                                color: theme.accent
+                                font.underline: mapHover.hovered
+                                HoverHandler {
+                                    id: mapHover
+                                    cursorShape: Qt.PointingHandCursor
+                                }
+                                TapHandler {
+                                    onTapped: backend.openLocationInMap()
+                                }
+                            }
                         }
                     }
                 }

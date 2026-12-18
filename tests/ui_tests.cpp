@@ -655,6 +655,40 @@ private slots:
         close(w);
     }
 
+    void infoCardShowsExpandedExifAndMapLink() {
+        using namespace fixtures;
+        const QString gpsPhoto = m_dir.filePath("gps-photo.jpg");
+        QImage image(320, 240, QImage::Format_RGB32);
+        image.fill(Qt::darkGreen);
+        QVERIFY(write(gpsPhoto, jpegWithExif(
+            image,
+            {ascii(0x010F, "Leica"), ascii(0x0110, "Q3"), ascii(0x013B, "Jane Doe"), ascii(0x0131, "Omaview")},
+            {srational(0x9204, 1, 2), shortTag(0x9207, 5), shortTag(0x9209, 0), shortTag(0xA001, 1), shortTag(0xA403, 0)},
+            90,
+            {ascii(0x0001, "N"), rational3(0x0002, 59, 1, 54, 1, 50, 1),
+             ascii(0x0003, "E"), rational3(0x0004, 10, 1, 45, 1, 8, 1),
+             byteTag(0x0005, 0), rational(0x0006, 42, 1)})));
+
+        auto w = open(m_dir.filePath("gps-ui"));
+        QVERIFY(w->window);
+        w->window->resize(960, 540);
+        QVERIFY(QTest::qWaitForWindowExposed(w->window));
+        w->window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w->window));
+
+        w->backend->open({gpsPhoto});
+        QTRY_VERIFY(!w->backend->mapUrl().isEmpty());
+        QTest::keyClick(w->window, Qt::Key_I);
+        auto *info = find<QObject>(w.get(), "info");
+        QTRY_VERIFY(info->property("opened").toBool());
+        auto *mapLink = findItem(w->window->contentItem(), "mapLink");
+        QVERIFY(mapLink);
+        QVERIFY(mapLink->isVisible());
+        QCOMPARE(mapLink->property("text").toString(), QString("Open in OpenStreetMap"));
+        QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
+        close(w);
+    }
+
     // With OMAVIEW_README_SHOTS set to a directory, shoots the README's
     // pictures in the real window: a made-up fjord, at a time of day each,
     // with a camera's EXIF, and two films made from it. Run it with

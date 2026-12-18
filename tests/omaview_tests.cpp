@@ -770,13 +770,7 @@ private slots:
         // vulkan, and strips its own workaround from launched child processes.
         qunsetenv(envName);
         QVERIFY(configureDecodingHwDevices());
-        QVERIFY(qEnvironmentVariableIsSet(envName));
-        QCOMPARE(qgetenv(envName), defaultDecodingHwDeviceTypes());
-        const QList<QByteArray> devices = qgetenv(envName).split(',');
-        for (const QByteArray &device : {QByteArray("vaapi"), QByteArray("cuda"), QByteArray("vdpau"),
-                                         QByteArray("qsv"), QByteArray("drm")})
-            QVERIFY2(devices.contains(device), device.constData());
-        QVERIFY(!devices.contains(QByteArray("vulkan")));
+        QCOMPARE(qgetenv(envName), QByteArray("cuda,vaapi,vdpau,qsv,drm"));
         QVERIFY(!childProcessEnvironment().contains(envKey));
 
         // Explicit user override (non-empty): preserved in this process and child processes.

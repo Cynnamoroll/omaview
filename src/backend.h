@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QByteArray>
 #include <QFileSystemWatcher>
 #include <QJsonObject>
 #include <QMutex>
@@ -417,10 +416,6 @@ private:
     frames::PreviewLayout m_previewLayout;
 };
 
-// The hardware decoders Qt Multimedia tries when the user hasn't picked a
-// list of their own: every fixed-function Linux backend, leaving out Vulkan
-// so FFmpeg 9.1's compute-shader FFV1 decoder doesn't stall playback on RADV.
-QByteArray defaultDecodingHwDeviceTypes();
 // Sets QT_FFMPEG_DECODING_HW_DEVICE_TYPES before the first QMediaPlayer caches
 // it, unless the user already set it (even to an empty string).
 bool configureDecodingHwDevices();

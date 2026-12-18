@@ -29,7 +29,7 @@
 namespace {
 
 constexpr char kDecodingHwDeviceTypesEnv[] = "QT_FFMPEG_DECODING_HW_DEVICE_TYPES";
-std::atomic_bool g_configuredDecodingHwDevices{false};
+bool g_configuredDecodingHwDevices = false;
 
 QString clock(qint64 ms) {
     const qint64 total = std::max<qint64>(0, ms / 1000);
@@ -84,23 +84,15 @@ QString join(const QStringList &parts) {
 
 }  // namespace
 
-QByteArray defaultDecodingHwDeviceTypes() {
-    return QByteArrayLiteral("vaapi,cuda,vdpau,qsv,drm");
-}
-
 bool configureDecodingHwDevices() {
-    if (qEnvironmentVariableIsSet(kDecodingHwDeviceTypesEnv)) {
-        g_configuredDecodingHwDevices.store(false, std::memory_order_relaxed);
-        return false;
-    }
-    const bool set = qputenv(kDecodingHwDeviceTypesEnv, defaultDecodingHwDeviceTypes());
-    g_configuredDecodingHwDevices.store(set, std::memory_order_relaxed);
-    return set;
+    g_configuredDecodingHwDevices = !qEnvironmentVariableIsSet(kDecodingHwDeviceTypesEnv)
+        && qputenv(kDecodingHwDeviceTypesEnv, QByteArrayLiteral("cuda,vaapi,vdpau,qsv,drm"));
+    return g_configuredDecodingHwDevices;
 }
 
 QProcessEnvironment childProcessEnvironment() {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    if (g_configuredDecodingHwDevices.load(std::memory_order_relaxed))
+    if (g_configuredDecodingHwDevices)
         env.remove(QString::fromLatin1(kDecodingHwDeviceTypesEnv));
     return env;
 }
@@ -315,6 +307,7 @@ QString Backend::audioLabel() const {
 void Backend::ensurePlayer() {
     if (m_player)
         return;
+    // Configure before Qt Multimedia caches the list. Vulkan FFV1 decoding can stall on RADV.
     if (!qEnvironmentVariableIsSet(kDecodingHwDeviceTypesEnv))
         configureDecodingHwDevices();
     m_player = new QMediaPlayer(this);

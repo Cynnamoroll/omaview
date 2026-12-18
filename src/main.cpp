@@ -34,6 +34,13 @@ int main(int argc, char *argv[]) {
     const bool help = first == "--help" || first == "-h";
     if (command || help)
         qputenv("QT_QPA_PLATFORM", "offscreen");
+    else
+        // Qt Multimedia's FFmpeg backend caches QT_FFMPEG_DECODING_HW_DEVICE_TYPES
+        // once per process and includes vulkan by default. With FFmpeg 9.1+, FFV1
+        // picks Vulkan compute decoding, which stalls on AMD RADV while CPU
+        // software decoding runs in realtime. Keep the fixed-function hardware
+        // decoders (VA-API, CUDA, VDPAU, QSV, DRM) unless the user set an override.
+        configureDecodingHwDevices();
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("omaview");

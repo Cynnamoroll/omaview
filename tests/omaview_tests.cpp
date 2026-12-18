@@ -13,12 +13,14 @@
 #include <QLocalSocket>
 #include <QMediaPlayer>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -741,6 +743,59 @@ private slots:
     }
 
     // The backend, with the real player and no audio device.
+
+    void decodingHwDevicesExcludeVulkanByDefault() {
+        constexpr char envName[] = "QT_FFMPEG_DECODING_HW_DEVICE_TYPES";
+        const QString envKey = QString::fromLatin1(envName);
+        const bool hadEnv = qEnvironmentVariableIsSet(envName);
+        const QByteArray savedEnv = hadEnv ? qgetenv(envName) : QByteArray();
+        const bool ownedByOmaview = hadEnv && !childProcessEnvironment().contains(envKey);
+        const auto restore = qScopeGuard([&] {
+            if (hadEnv) {
+                if (ownedByOmaview) {
+                    qunsetenv(envName);
+                    configureDecodingHwDevices();
+                } else {
+                    qputenv(envName, savedEnv);
+                    configureDecodingHwDevices();
+                }
+            } else {
+                qputenv(envName, "");
+                configureDecodingHwDevices();
+                qunsetenv(envName);
+            }
+        });
+
+        // Unset: Omaview sets the fixed-function hardware decoder list without
+        // vulkan, and strips its own workaround from launched child processes.
+        qunsetenv(envName);
+        QVERIFY(configureDecodingHwDevices());
+        QVERIFY(qEnvironmentVariableIsSet(envName));
+        QCOMPARE(qgetenv(envName), defaultDecodingHwDeviceTypes());
+        const QList<QByteArray> devices = qgetenv(envName).split(',');
+        for (const QByteArray &device : {QByteArray("vaapi"), QByteArray("cuda"), QByteArray("vdpau"),
+                                         QByteArray("qsv"), QByteArray("drm")})
+            QVERIFY2(devices.contains(device), device.constData());
+        QVERIFY(!devices.contains(QByteArray("vulkan")));
+        QVERIFY(!childProcessEnvironment().contains(envKey));
+
+        // Explicit user override (non-empty): preserved in this process and child processes.
+        qputenv(envName, "vulkan");
+        QVERIFY(!configureDecodingHwDevices());
+        QCOMPARE(qgetenv(envName), QByteArray("vulkan"));
+        const QProcessEnvironment vulkanEnv = childProcessEnvironment();
+        QVERIFY(vulkanEnv.contains(envKey));
+        QCOMPARE(vulkanEnv.value(envKey), QStringLiteral("vulkan"));
+
+        // Explicit empty override (software decoding): also preserved.
+        qputenv(envName, "");
+        QVERIFY(!configureDecodingHwDevices());
+        QVERIFY(qEnvironmentVariableIsSet(envName));
+        QCOMPARE(qgetenv(envName), QByteArray(""));
+        const QProcessEnvironment emptyEnv = childProcessEnvironment();
+        QVERIFY(emptyEnv.contains(envKey));
+        QCOMPARE(emptyEnv.value(envKey), QStringLiteral(""));
+    }
 
     void tracksFollowTheReadersLanguage() {
         QTemporaryDir state;

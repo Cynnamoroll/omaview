@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QByteArray>
 #include <QFileSystemWatcher>
 #include <QJsonObject>
 #include <QMutex>
 #include <QObject>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QSet>
 #include <QSize>
 #include <QStringList>
@@ -414,3 +416,14 @@ private:
     QUrl m_previewSource;
     frames::PreviewLayout m_previewLayout;
 };
+
+// The hardware decoders Qt Multimedia tries when the user hasn't picked a
+// list of their own: every fixed-function Linux backend, leaving out Vulkan
+// so FFmpeg 9.1's compute-shader FFV1 decoder doesn't stall playback on RADV.
+QByteArray defaultDecodingHwDeviceTypes();
+// Sets QT_FFMPEG_DECODING_HW_DEVICE_TYPES before the first QMediaPlayer caches
+// it, unless the user already set it (even to an empty string).
+bool configureDecodingHwDevices();
+// Environment for external tools launched from Omaview: strips our default
+// QT_FFMPEG_DECODING_HW_DEVICE_TYPES while keeping any value the user set.
+QProcessEnvironment childProcessEnvironment();

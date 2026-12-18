@@ -28,6 +28,9 @@
 
 namespace {
 
+constexpr char kDecodingHwDeviceTypesEnv[] = "QT_FFMPEG_DECODING_HW_DEVICE_TYPES";
+std::atomic_bool g_configuredDecodingHwDevices{false};
+
 QString clock(qint64 ms) {
     const qint64 total = std::max<qint64>(0, ms / 1000);
     const qint64 hours = total / 3600, minutes = total / 60 % 60, seconds = total % 60;
@@ -80,6 +83,27 @@ QString join(const QStringList &parts) {
 }
 
 }  // namespace
+
+QByteArray defaultDecodingHwDeviceTypes() {
+    return QByteArrayLiteral("vaapi,cuda,vdpau,qsv,drm");
+}
+
+bool configureDecodingHwDevices() {
+    if (qEnvironmentVariableIsSet(kDecodingHwDeviceTypesEnv)) {
+        g_configuredDecodingHwDevices.store(false, std::memory_order_relaxed);
+        return false;
+    }
+    const bool set = qputenv(kDecodingHwDeviceTypesEnv, defaultDecodingHwDeviceTypes());
+    g_configuredDecodingHwDevices.store(set, std::memory_order_relaxed);
+    return set;
+}
+
+QProcessEnvironment childProcessEnvironment() {
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (g_configuredDecodingHwDevices.load(std::memory_order_relaxed))
+        env.remove(QString::fromLatin1(kDecodingHwDeviceTypesEnv));
+    return env;
+}
 
 Backend::Backend(QObject *parent) : Backend(Options{}, parent) {}
 
@@ -291,6 +315,8 @@ QString Backend::audioLabel() const {
 void Backend::ensurePlayer() {
     if (m_player)
         return;
+    if (!qEnvironmentVariableIsSet(kDecodingHwDeviceTypesEnv))
+        configureDecodingHwDevices();
     m_player = new QMediaPlayer(this);
     if (m_options.audio) {
         m_audio = new QAudioOutput(this);
@@ -1504,7 +1530,11 @@ void Backend::edit() {
     if (tool.isEmpty() || !m_source.isLocalFile())
         return;
     pause();
-    if (QProcess::startDetached(tool, {m_source.toLocalFile()}))
+    QProcess process;
+    process.setProgram(tool);
+    process.setArguments({m_source.toLocalFile()});
+    process.setProcessEnvironment(childProcessEnvironment());
+    if (process.startDetached())
         emit notice(tr("Opened in %1").arg(name));
     else
         emit notice(tr("%1 could not be started.").arg(name));

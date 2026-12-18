@@ -54,8 +54,14 @@ class FakePicker : public FilePicker {
 public:
     using FilePicker::FilePicker;
     void openMedia() override { ++opens; }
+    void openSubtitles(const QString &folder) override {
+        ++subtitleOpens;
+        subtitleFolder = folder;
+    }
     void saveImage(const QUrl &url) override { suggested = url; }
     int opens = 0;
+    int subtitleOpens = 0;
+    QString subtitleFolder;
     QUrl suggested;
 };
 
@@ -773,6 +779,68 @@ private slots:
         auto *error = find<QQuickItem>(w.get(), "error");
         QTRY_VERIFY(error->isVisible());
         shot(w.get(), "6-error");
+        QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
+        close(w);
+    }
+
+    void loadsExternalSubtitlesFromPickerAndShortcut() {
+        const QString folder = m_dir.filePath("nosubs");
+        QVERIFY(QDir().mkpath(folder));
+        const QString nosubs = folder + "/plain.mkv";
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-y", "-f", "lavfi", "-i",
+                                              "testsrc2=size=640x360:rate=25:duration=4", "-c:v", "libx264", "-preset",
+                                              "ultrafast", "-g", "25", "-pix_fmt", "yuv420p", nosubs}), 0);
+        const QString externalSrt = m_dir.filePath("external.srt");
+        QVERIFY(write(externalSrt, "1\n00:00:00,500 --> 00:00:03,500\nLoaded from picker.\n"));
+
+        auto w = open(m_dir.filePath("ext-subs"));
+        QVERIFY(w->window);
+        QVERIFY(QTest::qWaitForWindowExposed(w->window));
+        w->window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w->window));
+        // Resize away from the default 960x540 so the window is treated as
+        // managed and stays wide enough (>= 720) for overlay.medium controls.
+        w->window->resize(800, 450);
+        QTRY_COMPARE(w->window->size(), QSize(800, 450));
+
+        w->backend->open({nosubs});
+        QTRY_VERIFY_WITH_TIMEOUT(w->backend->playing() && w->backend->seekable(), 10000);
+        w->backend->pause();
+        w->backend->seek(1500);
+        QCOMPARE(w->backend->subtitleChoices(), 0);
+
+        // Even with zero embedded/sidecar subtitles, the subtitle control is
+        // reachable and opens the subtitle picker directly.
+        QQuickItem *subtitleButton = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            subtitleButton = findItem(w->window->contentItem(), "subtitleButton");
+            return subtitleButton && subtitleButton->isVisible() && subtitleButton->width() > 0;
+        }(), 5000);
+        QTest::mouseClick(w->window, Qt::LeftButton, {},
+                          subtitleButton->mapToScene(QPointF(subtitleButton->width() / 2, subtitleButton->height() / 2)).toPoint());
+        QCOMPARE(w->picker->subtitleOpens, 1);
+        QCOMPARE(w->picker->subtitleFolder, folder);
+
+        emit w->picker->subtitlesSelected(QUrl::fromLocalFile(externalSrt));
+        QTRY_COMPARE_WITH_TIMEOUT(w->backend->subtitleChoices(), 1, 10000);
+        QCOMPARE(w->backend->subtitleLabel(), QString("external.srt"));
+        auto *subtitle = find<QQuickItem>(w.get(), "subtitle");
+        QTRY_COMPARE_WITH_TIMEOUT(subtitle->property("text").toString(), QString("Loaded from picker."), 5000);
+
+        // With subtitles available, clicking the subtitle button opens the menu.
+        QTRY_VERIFY(subtitleButton->property("labelled").toBool() && subtitleButton->width() > 40);
+        QTest::mouseClick(w->window, Qt::LeftButton, {},
+                          subtitleButton->mapToScene(QPointF(subtitleButton->width() / 2, subtitleButton->height() / 2)).toPoint());
+        auto *menu = w->window->findChild<QObject *>("subtitleMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(w->window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // Shift+C opens the subtitle picker directly even when subtitles exist.
+        QTest::keyClick(w->window, Qt::Key_C, Qt::ShiftModifier);
+        QCOMPARE(w->picker->subtitleOpens, 2);
+
         QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
         close(w);
     }

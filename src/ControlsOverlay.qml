@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "Format.js" as Format
 
@@ -17,6 +18,14 @@ Item {
     // audio track another 180, with room to spare for a wider font.
     readonly property bool roomy: width >= 900
     readonly property bool medium: width >= 720
+
+    function closeMenu() {
+        if (subtitleMenu.opened) {
+            subtitleMenu.close()
+            return true
+        }
+        return false
+    }
 
     Rectangle {
         anchors.left: parent.left
@@ -242,10 +251,161 @@ Item {
                 onClicked: backend.changeRate(backend.rate >= 2 ? -(backend.rate - 1) : 0.25)
             }
             ControlButton {
-                visible: backend.subtitleChoices > 0 && overlay.medium
+                id: subtitleButton
+                objectName: "subtitleButton"
+                visible: overlay.medium || backend.subtitleLabel !== ""
                 icon: "subs"
-                text: backend.subtitleLabel !== "" ? backend.subtitleLabel : qsTr("Off")
-                onClicked: backend.cycleSubtitles()
+                text: backend.subtitleChoices > 0
+                      ? (backend.subtitleLabel !== "" ? backend.subtitleLabel : qsTr("Off"))
+                      : ""
+                checked: backend.subtitleLabel !== ""
+                label: backend.subtitleChoices > 0 ? qsTr("Subtitles") : qsTr("Load subtitle file")
+                shortcut: backend.subtitleChoices > 0 ? "C" : "Shift+C"
+                onVisibleChanged: if (!visible && subtitleMenu.opened) subtitleMenu.close()
+                onClicked: {
+                    if (backend.subtitleChoices === 0)
+                        backend.openSubtitleDialog()
+                    else if (subtitleMenu.opened)
+                        subtitleMenu.close()
+                    else
+                        subtitleMenu.open()
+                }
+
+                Popup {
+                    id: subtitleMenu
+                    objectName: "subtitleMenu"
+                    x: Qt.application.layoutDirection === Qt.RightToLeft ? 0 : subtitleButton.width - width
+                    y: -height - 8
+                    padding: 6
+                    focus: true
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                    background: Rectangle {
+                        color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.95)
+                        border.color: theme.colors.selection
+                        radius: theme.radius
+                    }
+                    contentItem: ColumnLayout {
+                        spacing: 2
+                        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+                        LayoutMirroring.childrenInherit: true
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 180
+                            implicitWidth: offLabel.implicitWidth + 24
+                            implicitHeight: 32
+                            radius: Math.min(4, theme.radius)
+                            color: offMouse.containsMouse
+                                   ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+                                   : "transparent"
+                            Text {
+                                id: offLabel
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                text: qsTr("Off")
+                                color: backend.subtitleIndex === -1 ? theme.accent : theme.foreground
+                                font.pixelSize: 13
+                                font.weight: backend.subtitleIndex === -1 ? Font.Medium : Font.Normal
+                                elide: Text.ElideRight
+                            }
+                            MouseArea {
+                                id: offMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    backend.selectSubtitle(-1)
+                                    subtitleMenu.close()
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            model: backend.subtitleLabels
+                            delegate: Rectangle {
+                                id: choiceRow
+                                required property string modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 180
+                                implicitWidth: Math.min(choiceLabel.implicitWidth, 240) + 24
+                                implicitHeight: 32
+                                radius: Math.min(4, theme.radius)
+                                color: choiceMouse.containsMouse
+                                       ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+                                       : "transparent"
+                                Text {
+                                    id: choiceLabel
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    text: choiceRow.modelData
+                                    color: backend.subtitleIndex === choiceRow.index ? theme.accent : theme.foreground
+                                    font.pixelSize: 13
+                                    font.weight: backend.subtitleIndex === choiceRow.index ? Font.Medium : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                                MouseArea {
+                                    id: choiceMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        backend.selectSubtitle(choiceRow.index)
+                                        subtitleMenu.close()
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 2
+                            Layout.bottomMargin: 2
+                            implicitHeight: 1
+                            color: theme.colors.selection
+                        }
+
+                        Rectangle {
+                            objectName: "loadSubtitleMenuItem"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 180
+                            implicitWidth: loadLabel.implicitWidth + 24
+                            implicitHeight: 32
+                            radius: Math.min(4, theme.radius)
+                            color: loadMouse.containsMouse
+                                   ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+                                   : "transparent"
+                            Text {
+                                id: loadLabel
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                text: qsTr("Load subtitle file")
+                                color: theme.foreground
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                            }
+                            MouseArea {
+                                id: loadMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    subtitleMenu.close()
+                                    backend.openSubtitleDialog()
+                                }
+                            }
+                        }
+                    }
+                }
             }
             ControlButton {
                 visible: backend.audioTracks > 1 && overlay.roomy

@@ -71,6 +71,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool stopped READ stopped NOTIFY playingChanged)
     Q_PROPERTY(QString subtitleText READ subtitleText NOTIFY subtitleTextChanged)
     Q_PROPERTY(QString subtitleLabel READ subtitleLabel NOTIFY tracksChanged)
+    Q_PROPERTY(QStringList subtitleLabels READ subtitleLabels NOTIFY tracksChanged)
+    Q_PROPERTY(int subtitleIndex READ subtitleIndex NOTIFY tracksChanged)
     Q_PROPERTY(int subtitleChoices READ subtitleChoices NOTIFY tracksChanged)
     Q_PROPERTY(QString audioLabel READ audioLabel NOTIFY tracksChanged)
     Q_PROPERTY(int audioTracks READ audioTracks NOTIFY tracksChanged)
@@ -134,6 +136,8 @@ public:
     bool stopped() const { return m_stopped; }
     QString subtitleText() const { return m_subtitleText; }
     QString subtitleLabel() const;
+    QStringList subtitleLabels() const;
+    int subtitleIndex() const { return m_subtitleChoice; }
     int subtitleChoices() const { return int(m_subtitleChoices.size()); }
     QString audioLabel() const;
     int audioTracks() const { return int(m_audioLabels.size()); }
@@ -161,6 +165,8 @@ public:
     Q_INVOKABLE void open(const QStringList &arguments);
     Q_INVOKABLE void openUrls(const QList<QUrl> &urls);
     Q_INVOKABLE void openDialog();
+    Q_INVOKABLE void openSubtitleDialog();
+    Q_INVOKABLE void loadSubtitleFile(const QString &path);
     // Asks the compositor to give the window this size; false when it can't.
     Q_INVOKABLE bool reshapeWindow(QSize size) { return hyprland::reshape(size); }
     Q_INVOKABLE void togglePlay();
@@ -180,6 +186,7 @@ public:
     // Plays the file over and over, and every file after it, until turned off.
     Q_INVOKABLE void toggleLoop();
     Q_INVOKABLE void cycleSubtitles();
+    Q_INVOKABLE void selectSubtitle(int index);
     Q_INVOKABLE void cycleAudio();
     Q_INVOKABLE bool next();
     Q_INVOKABLE bool previous();
@@ -272,6 +279,12 @@ private:
         bool cuesLoading = false;
     };
 
+    struct PendingSubtitle {
+        subtitles::Sidecar sidecar;
+        QList<subtitles::Cue> cues;
+        quint64 request = 0;
+    };
+
     void ensurePlayer();
     void load(int index);
     void loadPicture(const QString &item);
@@ -293,6 +306,7 @@ private:
     void writePreferences();
     void chooseTracks();
     void applySubtitle(int choice, bool remember);
+    int findSubtitleChoice(const QString &absolutePath, const QString &canonicalPath) const;
     void applyAudio(int track, bool remember);
     void loadCues(int choice);
     void updateSubtitleText();
@@ -380,6 +394,8 @@ private:
     qint64 m_resumedAt = -1;
 
     QList<subtitles::Sidecar> m_sidecars;
+    QList<PendingSubtitle> m_pendingSubtitles;
+    quint64 m_subtitleRequest = 0;
     QList<SubtitleChoice> m_subtitleChoices;
     int m_subtitleChoice = -1;
     QList<subtitles::Cue> m_cues;

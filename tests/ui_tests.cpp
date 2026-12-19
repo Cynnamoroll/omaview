@@ -635,6 +635,9 @@ private slots:
         const QString svg = folder + "/2-mark.svg";
         QVERIFY(write(svg, "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'>"
                            "<rect width='32' height='32' fill='#e5c07b'/></svg>"));
+        const QString gif = folder + "/3-blink.gif";
+        QVERIFY(QProcess::execute("ffmpeg", {"-v", "error", "-y", "-f", "lavfi", "-i",
+                                             "testsrc=size=120x90:rate=10:duration=1", gif}) == 0);
 
         auto w = open(m_dir.filePath("sampling-state"));
         QVERIFY(w->window);
@@ -704,6 +707,41 @@ private slots:
         QVERIFY(image->property("mipmap").toBool());
         QCOMPARE(notices.size(), 2);
         QCOMPARE(notices.last().first().toString(), QString("Smooth sampling"));
+
+        // Animated pictures toggle AnimatedImage's smooth binding while playback continues.
+        w->backend->open({gif});
+        QTRY_VERIFY(w->backend->animated());
+        QTRY_COMPARE_WITH_TIMEOUT(view->property("source").toUrl(), QUrl::fromLocalFile(gif), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("ready").toBool(), 10000);
+        image = view->property("image").value<QQuickItem *>();
+        QVERIFY(image);
+        QVERIFY(image->property("frameCount").toInt() > 1);
+        QVERIFY(image->property("playing").toBool());
+        QVERIFY(!image->property("paused").toBool());
+        QVERIFY(!w->backend->pixelated());
+        QVERIFY(image->smooth());
+
+        int frame = image->property("currentFrame").toInt();
+        QTest::keyClick(w->window, Qt::Key_S);
+        QVERIFY(w->backend->pixelated());
+        QCOMPARE(view->property("image").value<QQuickItem *>(), image);
+        QVERIFY(!image->smooth());
+        QVERIFY(image->property("playing").toBool());
+        QVERIFY(!image->property("paused").toBool());
+        QCOMPARE(notices.size(), 3);
+        QCOMPARE(notices.last().first().toString(), QString("Pixelated sampling"));
+        QTRY_VERIFY_WITH_TIMEOUT(image->property("currentFrame").toInt() != frame, 5000);
+
+        frame = image->property("currentFrame").toInt();
+        QTest::keyClick(w->window, Qt::Key_S);
+        QVERIFY(!w->backend->pixelated());
+        QCOMPARE(view->property("image").value<QQuickItem *>(), image);
+        QVERIFY(image->smooth());
+        QVERIFY(image->property("playing").toBool());
+        QVERIFY(!image->property("paused").toBool());
+        QCOMPARE(notices.size(), 4);
+        QCOMPARE(notices.last().first().toString(), QString("Smooth sampling"));
+        QTRY_VERIFY_WITH_TIMEOUT(image->property("currentFrame").toInt() != frame, 5000);
 
         QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
         close(w);

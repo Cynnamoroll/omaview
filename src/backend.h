@@ -39,6 +39,7 @@ class QVideoSink;
 // window decodes a picture itself, through Qt Quick's Image.
 class Backend : public QObject {
     Q_OBJECT
+    friend class OmaviewTests;
     Q_PROPERTY(bool playerReady READ playerReady NOTIFY playerReadyChanged)
     Q_PROPERTY(bool hasMedia READ hasMedia NOTIFY mediaChanged)
     Q_PROPERTY(bool isPicture READ isPicture NOTIFY mediaChanged)
@@ -302,6 +303,9 @@ private:
     void onStatus();
     void onTracks();
     void onProbed(const probe::Info &info, const QList<subtitles::Sidecar> &sidecars, quint64 generation);
+    void onSubtitleLoaded(const subtitles::Sidecar &sidecar, const QString &canonicalPath,
+                          const QList<subtitles::Cue> &cues, const QString &error,
+                          quint64 generation, quint64 request);
     void setPreference(const QString &key, const QJsonValue &value);
     void writePreferences();
     void chooseTracks();
@@ -317,7 +321,7 @@ private:
     void buildPictureInfo(Row row);
     void applyVolume();
     // Opens what open() found, a folder's files already listed.
-    void openItems(const QStringList &items, bool folder);
+    void openItems(const QStringList &items, bool folder, const QStringList &subtitleFiles = {});
     void applyBoost();
     void startPreviews();
 

@@ -925,6 +925,101 @@ private slots:
         backend.close();
     }
 
+    void repeatedPendingSubtitleLoadActivatesOutOfOrder() {
+        QTemporaryDir state;
+        const QString customSrt = state.filePath("custom.srt");
+        QVERIFY(write(customSrt, "1\n00:00:00,500 --> 00:00:04,000\nLatest cues.\n"));
+
+        Backend::Options options;
+        options.positionsPath = state.filePath("positions.json");
+        options.audio = false;
+        options.previews = false;
+        Backend backend(options);
+        backend.setLanguage("en");
+        backend.open({m_clip});
+        QTRY_VERIFY_WITH_TIMEOUT(backend.playing() && backend.seekable() && backend.m_tracksChosen, 10000);
+        backend.pause();
+        QTRY_VERIFY(!backend.playing());
+        backend.seek(1500);
+
+        // Two loads of the same subtitle before chooseTracks() runs completing
+        // in reverse order (newer request first, older second) must keep the
+        // newest request so chooseTracks() still activates the subtitle.
+        backend.m_tracksChosen = false;
+        backend.m_pendingSubtitles.clear();
+        const quint64 generation = backend.m_generation;
+        const quint64 olderRequest = ++backend.m_subtitleRequest;
+        const quint64 newerRequest = ++backend.m_subtitleRequest;
+        const subtitles::Sidecar sidecar = subtitles::sidecarForPath(customSrt, m_clip);
+        const QString canonicalPath = QFileInfo(customSrt).canonicalFilePath();
+        const QList<subtitles::Cue> olderCues = subtitles::parseWebVtt("WEBVTT\n\n00:00.500 --> 00:04.000\nStale cues.\n");
+        const QList<subtitles::Cue> newerCues = subtitles::parseWebVtt("WEBVTT\n\n00:00.500 --> 00:04.000\nLatest cues.\n");
+
+        QSignalSpy notices(&backend, &Backend::notice);
+        backend.onSubtitleLoaded(sidecar, canonicalPath, newerCues, QString(), generation, newerRequest);
+        backend.onSubtitleLoaded(sidecar, canonicalPath, olderCues, QString(), generation, olderRequest);
+        backend.chooseTracks();
+
+        QCOMPARE(backend.subtitleLabel(), QString("custom.srt"));
+        QCOMPARE(backend.subtitleChoices(), 3);
+        QCOMPARE(backend.subtitleText(), QString("Latest cues."));
+        QCOMPARE(notices.count(), 1);
+        backend.close();
+    }
+
+    void folderDropLoadsExternalSubtitles() {
+        QTemporaryDir state;
+        const QString videoFolder = state.filePath("videos");
+        const QString pictureFolder = state.filePath("pictures");
+        const QString emptyFolder = state.filePath("empty");
+        QVERIFY(QDir().mkpath(videoFolder));
+        QVERIFY(QDir().mkpath(pictureFolder));
+        QVERIFY(QDir().mkpath(emptyFolder));
+        QVERIFY(QFile::copy(m_clip, videoFolder + "/clip.mkv"));
+        QVERIFY(QFile::copy(m_picture, pictureFolder + "/photo.jpg"));
+        const QString customSrt = state.filePath("custom.srt");
+        QVERIFY(write(customSrt, "1\n00:00:00,500 --> 00:00:04,000\nFolder subtitle.\n"));
+
+        Backend::Options options;
+        options.positionsPath = state.filePath("positions.json");
+        options.audio = false;
+        options.previews = false;
+        Backend backend(options);
+        backend.setLanguage("en");
+
+        // Dropping a folder and a subtitle file together opens the folder's
+        // video and loads the subtitle onto it.
+        QSignalSpy opened(&backend, &Backend::folderOpened);
+        backend.openUrls({QUrl::fromLocalFile(videoFolder), QUrl::fromLocalFile(customSrt)});
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(backend.subtitleLabel(), QString("custom.srt"), 10000);
+        QCOMPARE(backend.subtitleChoices(), 3);
+        QVERIFY(!backend.playlist().contains(customSrt));
+        QTRY_VERIFY_WITH_TIMEOUT(backend.seekable(), 10000);
+        backend.seek(1500);
+        QCOMPARE(backend.subtitleText(), QString("Folder subtitle."));
+
+        // Dropping an empty folder and a subtitle file does not load the
+        // subtitle onto the previously open video.
+        backend.selectSubtitle(-1);
+        QCOMPARE(backend.subtitleLabel(), QString());
+        QSignalSpy nothing(&backend, &Backend::nothingToOpen);
+        backend.openUrls({QUrl::fromLocalFile(emptyFolder), QUrl::fromLocalFile(customSrt)});
+        QTRY_COMPARE_WITH_TIMEOUT(nothing.count(), 1, 10000);
+        QTest::qWait(200);
+        QCOMPARE(backend.subtitleLabel(), QString());
+
+        // Dropping a picture folder and a subtitle file ignores the subtitle.
+        opened.clear();
+        backend.openUrls({QUrl::fromLocalFile(pictureFolder), QUrl::fromLocalFile(customSrt)});
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        QVERIFY(backend.isPicture());
+        QTest::qWait(200);
+        QCOMPARE(backend.subtitleChoices(), 0);
+        QCOMPARE(backend.subtitleLabel(), QString());
+        backend.close();
+    }
+
     void resumesWhereItWasLeft() {
         QTemporaryDir state;
         // Six minutes, at a frame a second, so it is quick to make.

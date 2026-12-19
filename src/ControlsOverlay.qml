@@ -279,6 +279,7 @@ Item {
                     padding: 6
                     focus: true
                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                    onAboutToShow: subtitleChoicesList.contentY = 0
                     background: Rectangle {
                         color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.95)
                         border.color: theme.colors.selection
@@ -290,6 +291,7 @@ Item {
                         LayoutMirroring.childrenInherit: true
 
                         Rectangle {
+                            objectName: "offSubtitleMenuItem"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 180
                             implicitWidth: offLabel.implicitWidth + 24
@@ -323,41 +325,66 @@ Item {
                             }
                         }
 
-                        Repeater {
-                            model: backend.subtitleLabels
-                            delegate: Rectangle {
-                                id: choiceRow
-                                required property string modelData
-                                required property int index
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 180
-                                implicitWidth: Math.min(choiceLabel.implicitWidth, 240) + 24
-                                implicitHeight: 32
-                                radius: Math.min(4, theme.radius)
-                                color: choiceMouse.containsMouse
-                                       ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
-                                       : "transparent"
-                                Text {
-                                    id: choiceLabel
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.leftMargin: 12
-                                    anchors.rightMargin: 12
-                                    text: choiceRow.modelData
-                                    color: backend.subtitleIndex === choiceRow.index ? theme.accent : theme.foreground
-                                    font.pixelSize: 13
-                                    font.weight: backend.subtitleIndex === choiceRow.index ? Font.Medium : Font.Normal
-                                    elide: Text.ElideRight
-                                }
-                                MouseArea {
-                                    id: choiceMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        backend.selectSubtitle(choiceRow.index)
-                                        subtitleMenu.close()
+                        Flickable {
+                            id: subtitleChoicesList
+                            objectName: "subtitleChoicesList"
+                            readonly property real maxHeight: Math.max(32, Math.min(360, overlay.height - 175))
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 180
+                            Layout.preferredWidth: subtitleChoicesColumn.implicitWidth
+                            Layout.preferredHeight: Math.min(subtitleChoicesColumn.implicitHeight, maxHeight)
+                            Layout.maximumHeight: maxHeight
+                            contentWidth: width
+                            contentHeight: subtitleChoicesColumn.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            interactive: contentHeight > height
+                            ScrollBar.vertical: ScrollBar {
+                                policy: ScrollBar.AsNeeded
+                            }
+
+                            ColumnLayout {
+                                id: subtitleChoicesColumn
+                                width: subtitleChoicesList.width
+                                spacing: 2
+
+                                Repeater {
+                                    model: backend.subtitleLabels
+                                    delegate: Rectangle {
+                                        id: choiceRow
+                                        required property string modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 180
+                                        implicitWidth: Math.min(choiceLabel.implicitWidth, 240) + 24
+                                        implicitHeight: 32
+                                        radius: Math.min(4, theme.radius)
+                                        color: choiceMouse.containsMouse
+                                               ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+                                               : "transparent"
+                                        Text {
+                                            id: choiceLabel
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.leftMargin: 12
+                                            anchors.rightMargin: 12
+                                            text: choiceRow.modelData
+                                            color: backend.subtitleIndex === choiceRow.index ? theme.accent : theme.foreground
+                                            font.pixelSize: 13
+                                            font.weight: backend.subtitleIndex === choiceRow.index ? Font.Medium : Font.Normal
+                                            elide: Text.ElideRight
+                                        }
+                                        MouseArea {
+                                            id: choiceMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                backend.selectSubtitle(choiceRow.index)
+                                                subtitleMenu.close()
+                                            }
+                                        }
                                     }
                                 }
                             }

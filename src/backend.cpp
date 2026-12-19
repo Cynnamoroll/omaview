@@ -478,29 +478,25 @@ void Backend::open(const QStringList &arguments) {
     // Whatever was opened last wins over a folder still being listed.
     const quint64 list = ++m_listGeneration;
     if (!folder) {
-        openItems(paths, false);
-        if (!subtitleFiles.isEmpty() && hasMedia() && !m_picture) {
-            for (const QString &path : subtitleFiles)
-                loadSubtitleFile(path);
-        }
+        openItems(paths, false, subtitleFiles);
         return;
     }
     // A folder is its files, shown as the grid, and listed in the background
     // so a big or slow one never holds up the window.
     QPointer<Backend> self(this);
-    (void)QtConcurrent::run([self, paths, list] {
+    (void)QtConcurrent::run([self, paths, subtitleFiles, list] {
         QEventLoopLocker keepRunning;
         QStringList items;
         for (const QString &path : paths)
             items << (QFileInfo(path).isDir() ? playlist::folder(path) : QStringList{path});
-        QMetaObject::invokeMethod(qApp, [self, items, list] {
+        QMetaObject::invokeMethod(qApp, [self, items, subtitleFiles, list] {
             if (self && self->m_listGeneration == list)
-                self->openItems(items, true);
+                self->openItems(items, true, subtitleFiles);
         }, Qt::QueuedConnection);
     });
 }
 
-void Backend::openItems(const QStringList &items, bool folder) {
+void Backend::openItems(const QStringList &items, bool folder, const QStringList &subtitleFiles) {
     if (items.isEmpty()) {
         emit nothingToOpen();
         return;
@@ -512,6 +508,10 @@ void Backend::openItems(const QStringList &items, bool folder) {
     load(0);
     if (folder)
         emit folderOpened();
+    if (!subtitleFiles.isEmpty() && hasMedia() && !m_picture) {
+        for (const QString &path : subtitleFiles)
+            loadSubtitleFile(path);
+    }
     // One file brings its folder, which is listed in the background so a big
     // or slow folder never holds up the picture.
     if (items.size() == 1 && !folder && m_source.isLocalFile()) {
@@ -597,54 +597,64 @@ void Backend::loadSubtitleFile(const QString &path) {
         const QList<subtitles::Cue> cues = subtitles::load(absolutePath, 0, &error, cancelled.get());
         const subtitles::Sidecar sidecar = subtitles::sidecarForPath(absolutePath, videoPath);
         QMetaObject::invokeMethod(qApp, [self, sidecar, canonicalPath, cues, error, generation, request] {
-            if (!self || self->m_generation != generation || self->m_picture)
-                return;
-            if (!error.isEmpty()) {
-                emit self->notice(error);
-                return;
-            }
-            const QString fileName = QFileInfo(sidecar.path).fileName();
-            if (!self->m_tracksChosen) {
-                for (PendingSubtitle &pending : self->m_pendingSubtitles) {
-                    if (pending.sidecar.path == sidecar.path
-                        || (!canonicalPath.isEmpty()
-                            && QFileInfo(pending.sidecar.path).canonicalFilePath() == canonicalPath)) {
-                        pending.cues = cues;
-                        pending.request = request;
-                        return;
-                    }
-                }
-                self->m_pendingSubtitles << PendingSubtitle{sidecar, cues, request};
-                return;
-            }
-            int index = self->findSubtitleChoice(sidecar.path, canonicalPath);
-            if (index < 0) {
-                const int sidecarIndex = int(self->m_sidecars.size());
-                self->m_sidecars << sidecar;
-                SubtitleChoice choice;
-                choice.sidecar = sidecarIndex;
-                choice.label = sidecar.label;
-                choice.language = probe::shortLanguage(sidecar.language);
-                choice.cues = cues;
-                choice.cuesLoaded = true;
-                index = int(self->m_subtitleChoices.size());
-                self->m_subtitleChoices << choice;
-                self->buildInfo();
-                emit self->infoChanged();
-                emit self->tracksChanged();
-            } else {
-                SubtitleChoice &choice = self->m_subtitleChoices[index];
-                if (!choice.cuesLoaded) {
-                    choice.cues = cues;
-                    choice.cuesLoaded = true;
-                }
-            }
-            if (request == self->m_subtitleRequest) {
-                self->applySubtitle(index, false);
-                emit self->notice(tr("Loaded %1").arg(fileName));
-            }
+            if (self)
+                self->onSubtitleLoaded(sidecar, canonicalPath, cues, error, generation, request);
         }, Qt::QueuedConnection);
     });
+}
+
+void Backend::onSubtitleLoaded(const subtitles::Sidecar &sidecar, const QString &canonicalPath,
+                               const QList<subtitles::Cue> &cues, const QString &error,
+                               quint64 generation, quint64 request) {
+    if (m_generation != generation || m_picture)
+        return;
+    if (!error.isEmpty()) {
+        emit notice(error);
+        return;
+    }
+    const QString fileName = QFileInfo(sidecar.path).fileName();
+    if (!m_tracksChosen) {
+        for (PendingSubtitle &pending : m_pendingSubtitles) {
+            if (pending.sidecar.path == sidecar.path
+                || (!canonicalPath.isEmpty()
+                    && QFileInfo(pending.sidecar.path).canonicalFilePath() == canonicalPath)) {
+                if (request >= pending.request) {
+                    pending.sidecar = sidecar;
+                    pending.cues = cues;
+                    pending.request = request;
+                }
+                return;
+            }
+        }
+        m_pendingSubtitles << PendingSubtitle{sidecar, cues, request};
+        return;
+    }
+    int index = findSubtitleChoice(sidecar.path, canonicalPath);
+    if (index < 0) {
+        const int sidecarIndex = int(m_sidecars.size());
+        m_sidecars << sidecar;
+        SubtitleChoice choice;
+        choice.sidecar = sidecarIndex;
+        choice.label = sidecar.label;
+        choice.language = probe::shortLanguage(sidecar.language);
+        choice.cues = cues;
+        choice.cuesLoaded = true;
+        index = int(m_subtitleChoices.size());
+        m_subtitleChoices << choice;
+        buildInfo();
+        emit infoChanged();
+        emit tracksChanged();
+    } else {
+        SubtitleChoice &choice = m_subtitleChoices[index];
+        if (!choice.cuesLoaded) {
+            choice.cues = cues;
+            choice.cuesLoaded = true;
+        }
+    }
+    if (request == m_subtitleRequest) {
+        applySubtitle(index, false);
+        emit notice(tr("Loaded %1").arg(fileName));
+    }
 }
 
 // What the last file left behind, cleared before the next one, whatever it

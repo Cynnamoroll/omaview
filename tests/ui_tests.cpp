@@ -844,6 +844,82 @@ private slots:
         QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
         close(w);
     }
+
+    void subtitleMenuStaysBoundedWithManyTracks() {
+        const QString folder = m_dir.filePath("many-subs");
+        QVERIFY(QDir().mkpath(folder));
+        const QString video = folder + "/film.mkv";
+        QVERIFY(QFile::copy(m_clip, video));
+        for (int i = 1; i <= 25; ++i) {
+            const QString srt = folder + QString("/film.track%1.srt").arg(i, 2, 10, QChar('0'));
+            QVERIFY(write(srt, QString("1\n00:00:00,500 --> 00:00:03,500\nTrack %1.\n").arg(i).toUtf8()));
+        }
+
+        auto w = open(m_dir.filePath("many-subs-state"));
+        QVERIFY(w->window);
+        QVERIFY(QTest::qWaitForWindowExposed(w->window));
+        w->window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w->window));
+
+        // Resize away from the default 960x540 so the window is treated as
+        // managed and stays wide enough (>= 720) for overlay.medium controls.
+        w->window->resize(800, 450);
+        QTRY_COMPARE(w->window->size(), QSize(800, 450));
+
+        w->backend->open({video});
+        QTRY_VERIFY_WITH_TIMEOUT(w->backend->playing() && w->backend->subtitleChoices() == 26, 10000);
+        w->backend->pause();
+
+        QQuickItem *subtitleButton = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            subtitleButton = findItem(w->window->contentItem(), "subtitleButton");
+            if (!subtitleButton || !subtitleButton->isVisible()
+                || !subtitleButton->property("labelled").toBool() || subtitleButton->width() <= 40)
+                return false;
+            const QPointF middle = subtitleButton->mapToScene(QPointF(subtitleButton->width() / 2, subtitleButton->height() / 2));
+            return QRectF(QPointF(), w->window->size()).contains(middle);
+        }(), 5000);
+        QTest::mouseClick(w->window, Qt::LeftButton, {},
+                          subtitleButton->mapToScene(QPointF(subtitleButton->width() / 2, subtitleButton->height() / 2)).toPoint());
+
+        auto *menu = w->window->findChild<QObject *>("subtitleMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+
+        // The menu stays bounded within the window height, the track list
+        // scrolls, and both Off and Load subtitle file remain reachable.
+        auto *menuBg = menu->property("background").value<QQuickItem *>();
+        auto *menuContent = menu->property("contentItem").value<QQuickItem *>();
+        QVERIFY(menuBg && menuContent);
+        QTRY_VERIFY(menuBg->height() > 0);
+        const QPointF topLeft = menuBg->mapToScene(QPointF(0, 0));
+        const QPointF bottomLeft = menuBg->mapToScene(QPointF(0, menuBg->height()));
+        QVERIFY2(menuBg->height() < w->window->height(),
+                 qPrintable(QString("menu height %1 >= window height %2").arg(menuBg->height()).arg(w->window->height())));
+        QVERIFY2(topLeft.y() >= 0 && bottomLeft.y() <= w->window->height(),
+                 qPrintable(QString("menu vertical span [%1, %2] outside [0, %3]")
+                                .arg(topLeft.y()).arg(bottomLeft.y()).arg(w->window->height())));
+
+        auto *list = findItem(menuContent, "subtitleChoicesList");
+        QVERIFY(list);
+        QVERIFY(list->property("contentHeight").toDouble() > list->height());
+        QVERIFY(list->property("interactive").toBool());
+
+        auto *offItem = findItem(menuContent, "offSubtitleMenuItem");
+        auto *loadItem = findItem(menuContent, "loadSubtitleMenuItem");
+        QVERIFY(offItem && loadItem);
+        const QRectF windowRect(0, 0, w->window->width(), w->window->height());
+        QVERIFY(windowRect.contains(offItem->mapToScene(QPointF(offItem->width() / 2, offItem->height() / 2))));
+        QVERIFY(windowRect.contains(loadItem->mapToScene(QPointF(loadItem->width() / 2, loadItem->height() / 2))));
+
+        const QPoint loadCenter = loadItem->mapToScene(QPointF(loadItem->width() / 2, loadItem->height() / 2)).toPoint();
+        QTest::mouseClick(w->window, Qt::LeftButton, {}, loadCenter);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(w->picker->subtitleOpens, 1);
+
+        QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
+        close(w);
+    }
 };
 
 QTEST_MAIN(UiTests)

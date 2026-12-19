@@ -625,6 +625,103 @@ private slots:
         close(w);
     }
 
+    void transparentPicturesChooseTheirBackground() {
+        const QString state = m_dir.filePath("transparent-bg");
+        QVERIFY(QDir().mkpath(state + "/theme"));
+        QVERIFY(write(state + "/theme/colors.toml", "accent = \"#1e66f5\"\nbackground = \"#243040\"\n"
+                                                   "foreground = \"#d8dee9\"\nmuted = \"#8c8fa1\"\n"));
+
+        const QString pictures = m_dir.filePath("transparent-pics");
+        QVERIFY(QDir().mkpath(pictures));
+        QImage transparent(200, 200, QImage::Format_ARGB32);
+        transparent.fill(Qt::transparent);
+        QPainter painter(&transparent);
+        painter.fillRect(180, 0, 20, 20, QColor("#e06c75"));
+        painter.end();
+
+        const QString withBkgd = pictures + "/1-bkgd.png";
+        QVERIFY(write(withBkgd, fixtures::pngWithChunk(transparent, "bKGD", QByteArray("\x00\xC8\x00\x50\x00\x32", 6))));
+        const QString plain = pictures + "/2-plain.png";
+        QVERIFY(transparent.save(plain));
+
+        auto w = open(state);
+        QVERIFY(w->window);
+        QVERIFY(QTest::qWaitForWindowExposed(w->window));
+        w->window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w->window));
+        w->window->setProperty("overlayShown", false);
+
+        auto *view = find<QQuickItem>(w.get(), "pictureView");
+        auto *backdrop = find<QQuickItem>(w.get(), "pictureBackdrop");
+        auto *checker = find<QQuickItem>(w.get(), "pictureCheckerboard");
+        QVERIFY(view && backdrop && checker);
+
+        auto sampleAt = [&](QQuickItem *item, const QPointF &local) {
+            const QImage grab = w->window->grabWindow();
+            const qreal ratio = qreal(grab.width()) / w->window->width();
+            const QPointF scene = item->mapToScene(local);
+            return grab.pixelColor(qRound(scene.x() * ratio), qRound(scene.y() * ratio));
+        };
+
+        // In auto mode, a PNG with bKGD renders its author background color.
+        w->backend->open({withBkgd});
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("ready").toBool(), 10000);
+        QTRY_COMPARE(w->backend->pictureBackground(), QColor(0xC8, 0x50, 0x32));
+        QCOMPARE(w->backend->transparentBackground(), QString("auto"));
+        QVERIFY(backdrop->isVisible());
+        QVERIFY(!checker->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor(0xC8, 0x50, 0x32));
+        QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor(0xC8, 0x50, 0x32));
+
+        // Without bKGD, auto mode falls back to the active theme background.
+        w->backend->open({plain});
+        QTRY_COMPARE(w->backend->fileName(), QString("2-plain.png"));
+        QTRY_VERIFY(w->backend->transparent() && view->property("ready").toBool()
+                    && !w->backend->pictureBackground().isValid());
+        QVERIFY(backdrop->isVisible());
+        QVERIFY(!checker->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#243040"));
+        QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor("#243040"));
+
+        // B cycles white -> black -> checkerboard -> auto with on-screen notices.
+        auto *levelMessage = findItem(w->window->contentItem(), "levelMessage");
+        QVERIFY(levelMessage);
+
+        QTest::keyClick(w->window, Qt::Key_B);
+        QCOMPARE(w->backend->transparentBackground(), QString("white"));
+        QCOMPARE(levelMessage->property("text").toString(), QString("Background: White"));
+        QVERIFY(backdrop->isVisible() && !checker->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#ffffff"));
+        QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor("#ffffff"));
+
+        QTest::keyClick(w->window, Qt::Key_B);
+        QCOMPARE(w->backend->transparentBackground(), QString("black"));
+        QCOMPARE(levelMessage->property("text").toString(), QString("Background: Black"));
+        QVERIFY(backdrop->isVisible() && !checker->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#000000"));
+        QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor("#000000"));
+
+        QTest::keyClick(w->window, Qt::Key_B);
+        QCOMPARE(w->backend->transparentBackground(), QString("checkerboard"));
+        QCOMPARE(levelMessage->property("text").toString(), QString("Background: Checkerboard"));
+        QVERIFY(!backdrop->isVisible() && checker->isVisible());
+        QTRY_VERIFY(([&] {
+            const QColor a = sampleAt(checker, QPointF(4, checker->height() - 4));
+            const QColor b = sampleAt(checker, QPointF(12, checker->height() - 4));
+            return QSet<QRgb>{a.rgb(), b.rgb()} == QSet<QRgb>{QColor("#2b2b2e").rgb(), QColor("#3a3a3e").rgb()};
+        }()));
+
+        QTest::keyClick(w->window, Qt::Key_B);
+        QCOMPARE(w->backend->transparentBackground(), QString("auto"));
+        QCOMPARE(levelMessage->property("text").toString(), QString("Background: Automatic"));
+        QVERIFY(backdrop->isVisible() && !checker->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#243040"));
+        QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor("#243040"));
+
+        QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
+        close(w);
+    }
+
     void aFolderOfOneFitsItsTile() {
         const QString lone = m_dir.filePath("one");
         QVERIFY(QDir().mkpath(lone));

@@ -15,7 +15,15 @@ Item {
     property bool vector: false
     property bool transparent: false
     property string backdropMode: "auto"
-    property color backdropColor: "black"
+    property color authorBackground
+    property color fallbackBackground: "black"
+    readonly property color backdropColor: {
+        if (backdropMode === "white")
+            return "#ffffff"
+        if (backdropMode === "black")
+            return "#000000"
+        return authorBackground.valid ? authorBackground : fallbackBackground
+    }
     // An SVG's own size, which decoding it at the size shown can't give.
     property size vectorSize
     property int turn: 0

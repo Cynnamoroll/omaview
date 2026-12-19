@@ -472,15 +472,8 @@ ApplicationWindow {
             visible: win.picture && backend.error === ""
             animated: backend.animated
             vector: backend.vector
-            transparent: backend.transparent
             backdropMode: backend.transparentBackground
-            backdropColor: {
-                if (backend.transparentBackground === "white")
-                    return "#ffffff"
-                if (backend.transparentBackground === "black")
-                    return "#000000"
-                return backend.pictureBackground.valid ? backend.pictureBackground : theme.background
-            }
+            fallbackBackground: theme.background
             vectorSize: backend.pictureSize
             turn: backend.rotation
             onZoomChanged: win.poke()
@@ -509,6 +502,8 @@ ApplicationWindow {
         function showPicture() {
             if (!win.picture) {
                 pictureView.source = ""
+                pictureView.transparent = false
+                pictureView.authorBackground = backend.pictureBackground
                 return
             }
             // The window is asked for the picture's shape first.
@@ -518,6 +513,10 @@ ApplicationWindow {
                 return
             if (!win.nextPictureDecoded())
                 return
+            // Kept with the picture shown, so an incoming file's backdrop
+            // never appears behind the previous picture while it decodes.
+            pictureView.transparent = backend.transparent
+            pictureView.authorBackground = backend.pictureBackground
             pictureView.source = source
         }
         Connections {

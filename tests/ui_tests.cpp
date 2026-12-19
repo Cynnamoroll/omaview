@@ -641,8 +641,14 @@ private slots:
 
         const QString withBkgd = pictures + "/1-bkgd.png";
         QVERIFY(write(withBkgd, fixtures::pngWithChunk(transparent, "bKGD", QByteArray("\x00\xC8\x00\x50\x00\x32", 6))));
-        const QString plain = pictures + "/2-plain.png";
+        const QString secondBkgd = pictures + "/2-bkgd-green.png";
+        QVERIFY(write(secondBkgd, fixtures::pngWithChunk(transparent, "bKGD", QByteArray("\x00\x20\x00\x90\x00\x60", 6))));
+        const QString plain = pictures + "/3-plain.png";
         QVERIFY(transparent.save(plain));
+        QImage opaqueImage(200, 200, QImage::Format_RGB32);
+        opaqueImage.fill(QColor("#445566"));
+        const QString opaque = pictures + "/4-opaque.png";
+        QVERIFY(opaqueImage.save(opaque));
 
         auto w = open(state);
         QVERIFY(w->window);
@@ -665,19 +671,48 @@ private slots:
 
         // In auto mode, a PNG with bKGD renders its author background color.
         w->backend->open({withBkgd});
-        QTRY_VERIFY_WITH_TIMEOUT(view->property("ready").toBool(), 10000);
-        QTRY_COMPARE(w->backend->pictureBackground(), QColor(0xC8, 0x50, 0x32));
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("ready").toBool()
+                                     && view->property("source").toUrl() == QUrl::fromLocalFile(withBkgd),
+                                 10000);
+        QTRY_COMPARE(w->backend->playlistCount(), 4);
+        QTRY_VERIFY(w->window->property("sized").toBool() && w->window->property("reshaped").toBool());
+        QCOMPARE(w->backend->pictureBackground(), QColor(0xC8, 0x50, 0x32));
         QCOMPARE(w->backend->transparentBackground(), QString("auto"));
         QVERIFY(backdrop->isVisible());
         QVERIFY(!checker->isVisible());
         QCOMPARE(backdrop->property("color").value<QColor>(), QColor(0xC8, 0x50, 0x32));
         QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor(0xC8, 0x50, 0x32));
 
-        // Without bKGD, auto mode falls back to the active theme background.
-        w->backend->open({plain});
-        QTRY_COMPARE(w->backend->fileName(), QString("2-plain.png"));
-        QTRY_VERIFY(w->backend->transparent() && view->property("ready").toBool()
-                    && !w->backend->pictureBackground().isValid());
+        // While the next transparent PNG waits to swap in, the displayed
+        // picture keeps its own bKGD color and updates together with it.
+        w->window->setProperty("reshaping", true);
+        QTest::keyClick(w->window, Qt::Key_Right);
+        QTRY_COMPARE(w->backend->fileName(), QString("2-bkgd-green.png"));
+        QTRY_COMPARE(w->backend->pictureBackground(), QColor(0x20, 0x90, 0x60));
+        QCOMPARE(view->property("source").toUrl(), QUrl::fromLocalFile(withBkgd));
+        QVERIFY(backdrop->isVisible() && !checker->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor(0xC8, 0x50, 0x32));
+        QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor(0xC8, 0x50, 0x32));
+
+        w->window->setProperty("reshaping", false);
+        QTRY_COMPARE(view->property("source").toUrl(), QUrl::fromLocalFile(secondBkgd));
+        QTRY_VERIFY(view->property("ready").toBool());
+        QVERIFY(backdrop->isVisible() && !checker->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor(0x20, 0x90, 0x60));
+        QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor(0x20, 0x90, 0x60));
+
+        // Without bKGD, auto mode keeps the displayed bKGD until swap, then
+        // falls back to the active theme background.
+        w->window->setProperty("reshaping", true);
+        QTest::keyClick(w->window, Qt::Key_Right);
+        QTRY_COMPARE(w->backend->fileName(), QString("3-plain.png"));
+        QTRY_VERIFY(w->backend->transparent() && !w->backend->pictureBackground().isValid());
+        QCOMPARE(view->property("source").toUrl(), QUrl::fromLocalFile(secondBkgd));
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor(0x20, 0x90, 0x60));
+
+        w->window->setProperty("reshaping", false);
+        QTRY_COMPARE(view->property("source").toUrl(), QUrl::fromLocalFile(plain));
+        QTRY_VERIFY(view->property("ready").toBool());
         QVERIFY(backdrop->isVisible());
         QVERIFY(!checker->isVisible());
         QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#243040"));
@@ -717,6 +752,34 @@ private slots:
         QVERIFY(backdrop->isVisible() && !checker->isVisible());
         QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#243040"));
         QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor("#243040"));
+
+        // Switching themes updates the automatic fallback background immediately.
+        QVERIFY(write(state + "/theme/colors.toml", "accent = \"#1e66f5\"\nbackground = \"#304860\"\n"
+                                                   "foreground = \"#d8dee9\"\nmuted = \"#8c8fa1\"\n"));
+        QTRY_COMPARE(w->theme->background(), QColor("#304860"));
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#304860"));
+        QTRY_COMPARE(sampleAt(backdrop, QPointF(10, backdrop->height() - 10)), QColor("#304860"));
+
+        // Stepping to an opaque picture keeps the backdrop until swap, then
+        // hides it and restores it on stepping back.
+        w->window->setProperty("reshaping", true);
+        QTest::keyClick(w->window, Qt::Key_Right);
+        QTRY_COMPARE(w->backend->fileName(), QString("4-opaque.png"));
+        QTRY_VERIFY(!w->backend->pictureSource().isEmpty() && !w->backend->transparent());
+        QCOMPARE(view->property("source").toUrl(), QUrl::fromLocalFile(plain));
+        QVERIFY(backdrop->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#304860"));
+
+        w->window->setProperty("reshaping", false);
+        QTRY_COMPARE(view->property("source").toUrl(), QUrl::fromLocalFile(opaque));
+        QTRY_VERIFY(view->property("ready").toBool());
+        QVERIFY(!backdrop->isVisible() && !checker->isVisible());
+
+        QTest::keyClick(w->window, Qt::Key_Left);
+        QTRY_COMPARE(view->property("source").toUrl(), QUrl::fromLocalFile(plain));
+        QTRY_VERIFY(view->property("ready").toBool());
+        QVERIFY(backdrop->isVisible() && !checker->isVisible());
+        QCOMPARE(backdrop->property("color").value<QColor>(), QColor("#304860"));
 
         QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
         close(w);

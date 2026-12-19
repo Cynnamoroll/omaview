@@ -2,6 +2,7 @@
 // ffmpeg, offscreen, and fails on any QML warning. With OMAVIEW_SHOTS set to
 // a directory, it also saves what the window looked like at each step.
 
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QMediaPlayer>
@@ -13,6 +14,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -67,6 +69,8 @@ class UiTests : public QObject {
     QTemporaryDir m_dir;
     QString m_clip;
     QString m_second;
+    QList<QUrl> m_openedUrls;
+    Q_INVOKABLE void captureUrl(const QUrl &url) { m_openedUrls << url; }
 
     struct Window {
         std::unique_ptr<Translator> translator;
@@ -669,6 +673,10 @@ private slots:
              ascii(0x0003, "E"), rational3(0x0004, 10, 1, 45, 1, 8, 1),
              byteTag(0x0005, 0), rational(0x0006, 42, 1)})));
 
+        m_openedUrls.clear();
+        QDesktopServices::setUrlHandler("https", this, "captureUrl");
+        const auto resetUrlHandler = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+
         auto w = open(m_dir.filePath("gps-ui"));
         QVERIFY(w->window);
         w->window->resize(960, 540);
@@ -678,6 +686,10 @@ private slots:
 
         w->backend->open({gpsPhoto});
         QTRY_VERIFY(!w->backend->mapUrl().isEmpty());
+        auto *view = find<QQuickItem>(w.get(), "pictureView");
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("ready").toBool(), 10000);
+        const QUrl expectedUrl(w->backend->mapUrl());
+
         QTest::keyClick(w->window, Qt::Key_I);
         auto *info = find<QObject>(w.get(), "info");
         QTRY_VERIFY(info->property("opened").toBool());
@@ -685,6 +697,34 @@ private slots:
         QVERIFY(mapLink);
         QVERIFY(mapLink->isVisible());
         QCOMPARE(mapLink->property("text").toString(), QString("Open in OpenStreetMap"));
+        QVERIFY(mapLink->activeFocusOnTab());
+
+        // Tab reaches the map link inside the modal info card, and Return,
+        // Enter, and Space each open the location.
+        QTest::keyClick(w->window, Qt::Key_Tab);
+        QTRY_VERIFY(mapLink->hasActiveFocus());
+        QVERIFY(mapLink->property("visualFocus").toBool());
+
+        QTest::keyClick(w->window, Qt::Key_Return);
+        QCOMPARE(m_openedUrls.size(), 1);
+        QCOMPARE(m_openedUrls.last(), expectedUrl);
+
+        QTest::keyClick(w->window, Qt::Key_Enter);
+        QCOMPARE(m_openedUrls.size(), 2);
+        QCOMPARE(m_openedUrls.last(), expectedUrl);
+
+        QTest::keyClick(w->window, Qt::Key_Space);
+        QCOMPARE(m_openedUrls.size(), 3);
+        QCOMPARE(m_openedUrls.last(), expectedUrl);
+
+        const QPointF clickPoint = mapLink->mapToScene(QPointF(std::min<qreal>(10.0, mapLink->width() / 2), mapLink->height() / 2));
+        QTest::mouseClick(w->window, Qt::LeftButton, {}, clickPoint.toPoint());
+        QCOMPARE(m_openedUrls.size(), 4);
+        QCOMPARE(m_openedUrls.last(), expectedUrl);
+
+        QTest::keyClick(w->window, Qt::Key_Escape);
+        QTRY_VERIFY(!info->property("visible").toBool());
+
         QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
         close(w);
     }
